@@ -1,0 +1,51 @@
+name: lamma
+description: "لمّة v2 — لعبة العيلة: أسئلة وضحك ولمّة حلوة على موبايلات العيلة كلها."
+publish_to: 'none'
+version: 2.0.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  material_ui: ^1.12.0
+  cupertino_ui: ^1.1.7
+  supabase_flutter: ^2.18.3
+  clock: ^1.1.3
+  audioplayers: ^6.8.1
+  shared_preferences: ^2.5.6
+  livekit_client: ^2.15.0
+  permission_handler: ^13.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  fake_async: ^1.3.3
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/mcq_batch1.json
+    - assets/data/dilemmas_batch1.json
+    - assets/images/family.jpg
+    - assets/sfx/click.wav
+    - assets/sfx/correct.wav
+    - assets/sfx/wrong.wav
+    - assets/sfx/drumroll.wav
+    - assets/sfx/cheer.wav
+  # خط IBM Plex Sans Arabic مدمج في التطبيق نفسه (نفس خط نسخة
+  # الويب v2) — بيشتغل أوفلاين تمامًا، مفيش تحميل خطوط من النت.
+  fonts:
+    - family: IBMPlexSansArabic
+      fonts:
+        - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/IBMPlexSansArabic-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
+          weight: 700
