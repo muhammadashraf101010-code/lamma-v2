@@ -31,8 +31,9 @@ const String kSupabasePublishableKey =
 // (livekit-token) تتنشر وتتظبط أسرارها، kVoiceEnabled تبقى
 // true و kVoiceTokenEndpoint يبقى رابط الدالة. لحد كده زر
 // الروم بيقول «هيتفعل قريب» واللعبة شغالة عادي.
-const bool kVoiceEnabled = false;
-const String kVoiceTokenEndpoint = '';
+const bool kVoiceEnabled = true;
+const String kVoiceTokenEndpoint =
+    'https://lyrzwgzbofuywtbedlnx.supabase.co/functions/v1/livekit-token';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
