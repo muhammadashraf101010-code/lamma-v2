@@ -6,7 +6,10 @@ plugins {
 
 android {
     namespace = "com.muhammad.lamma2"
-    compileSdk = flutter.compileSdkVersion
+    // 37 ثابت: مكتبة في المشروع (flutter_webrtc التابعة لـLiveKit) بتشترط
+    // compileSdk ≥ 37، وافتراضي Flutter الحالي 36 — ده كان سبب فشل
+    // assembleRelease في بناء GitHub Actions رقم 1 (2026-12-07).
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
