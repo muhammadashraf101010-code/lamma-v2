@@ -56,13 +56,7 @@ class VoiceBar extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: () => v.toggleMic(),
-                icon: Text(v.micOn ? '🎤' : '🔇'),
-                label: Text(v.micOn ? 'المايك شغال' : 'المايك مقفول'),
-              ),
-            ),
+            Expanded(child: _micControl(compact: false)),
             const SizedBox(width: 10),
             Expanded(
               child: OutlinedButton.icon(
@@ -74,6 +68,48 @@ class VoiceBar extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
+        // أوضاع اختيارية ضد الصدى (مقفولة افتراضيًا — السلوك
+        // العادي ما بيتغيرش طول ما هي مقفولة)
+        Row(
+          children: [
+            Expanded(
+              child: v.oneRoomMode
+                  ? FilledButton.icon(
+                      onPressed: () => v.setOneRoomMode(false),
+                      icon: const Text('🏠'),
+                      label: const Text('قعدة واحدة: شغال'),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: () => v.setOneRoomMode(true),
+                      icon: const Text('🏠'),
+                      label: const Text('قعدة واحدة'),
+                    ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: v.pttMode
+                  ? FilledButton.icon(
+                      onPressed: () => v.setPttMode(false),
+                      icon: const Text('👆'),
+                      label: const Text('اضغط واتكلم: شغال'),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: () => v.setPttMode(true),
+                      icon: const Text('👆'),
+                      label: const Text('اضغط واتكلم'),
+                    ),
+            ),
+          ],
+        ),
+        if (v.oneRoomMode) ...[
+          const SizedBox(height: 8),
+          Text(
+            'وضع القعدة الواحدة: الصوت عندك من سماعة الأذن — خلّوا تليفون واحد بس في الأوضة على السبيكر 🔊',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: c.muted, fontSize: 13),
+          ),
+        ],
+        const SizedBox(height: 10),
         Text(
           voiceSpeakingLine(controller),
           textAlign: TextAlign.center,
@@ -84,6 +120,44 @@ class VoiceBar extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+
+  /// زرار المايك: تبديل عادي طول ما «اضغط واتكلم» مقفول،
+  /// وبالضغط المستمر طول ما هو مفتوح (سيب الزرار = سكوت).
+  Widget _micControl({required bool compact}) {
+    final v = controller.voice;
+    if (!v.pttMode) {
+      if (compact) {
+        return TextButton.icon(
+          onPressed: () => v.toggleMic(),
+          icon: Text(v.micOn ? '🎤' : '🔇'),
+          label: Text(v.micOn ? 'المايك شغال' : 'مقفول'),
+        );
+      }
+      return FilledButton.icon(
+        onPressed: () => v.toggleMic(),
+        icon: Text(v.micOn ? '🎤' : '🔇'),
+        label: Text(v.micOn ? 'المايك شغال' : 'المايك مقفول'),
+      );
+    }
+    final label = v.micOn ? 'بتتكلم… سيب عشان تسكت' : 'دوس وخلّيك دايس واتكلم';
+    final button = compact
+        ? TextButton.icon(
+            onPressed: () {},
+            icon: Text(v.micOn ? '🎤' : '🔇'),
+            label: Text(label),
+          )
+        : FilledButton.icon(
+            onPressed: () {},
+            icon: Text(v.micOn ? '🎤' : '🔇'),
+            label: Text(label),
+          );
+    return Listener(
+      onPointerDown: (_) => v.pttStart(),
+      onPointerUp: (_) => v.pttStop(),
+      onPointerCancel: (_) => v.pttStop(),
+      child: button,
     );
   }
 
@@ -100,11 +174,7 @@ class VoiceBar extends StatelessWidget {
               label: const Text('الروم الصوتي'),
             )
           else ...[
-            TextButton.icon(
-              onPressed: () => v.toggleMic(),
-              icon: Text(v.micOn ? '🎤' : '🔇'),
-              label: Text(v.micOn ? 'المايك شغال' : 'مقفول'),
-            ),
+            _micControl(compact: true),
             TextButton.icon(
               onPressed: () => v.leave(),
               icon: const Text('🚪'),

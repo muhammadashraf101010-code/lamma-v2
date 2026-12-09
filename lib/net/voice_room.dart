@@ -124,6 +124,10 @@ abstract interface class VoiceConnection {
 
   Future<void> setMic(bool on);
 
+  /// توجيه الصوت: سبيكر خارجي (true) أو سماعة الأذن (false)
+  /// — وضع «قعدة واحدة» بيقفل السبيكر عشان صدى نفس الأوضة.
+  Future<void> setSpeaker(bool on);
+
   Future<void> disconnect();
 }
 
@@ -148,7 +152,24 @@ class LiveKitVoiceConnection implements VoiceConnection {
 
   @override
   Future<void> connect(String url, String token) async {
-    final room = lk.Room(roomOptions: const lk.RoomOptions());
+    // خيارات صريحة بدل الافتراضي الصامت (تشخيص الصدى): إلغاء
+    // صدى + كتم ضوضاء + كسب تلقائي + فلتر ترددات واطية في
+    // الالتقاط، وDTX + RED في النشر — القيم دي هي الافتراضية
+    // أصلًا، والتثبيت الصريح بيحميها من أي تغيير في الـSDK.
+    final room = lk.Room(
+      roomOptions: const lk.RoomOptions(
+        defaultAudioCaptureOptions: lk.AudioCaptureOptions(
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          highPassFilter: true,
+        ),
+        defaultAudioPublishOptions: lk.AudioPublishOptions(
+          dtx: true,
+          red: true,
+        ),
+      ),
+    );
     _room = room;
     final listener = room.createListener();
     _listener = listener;
@@ -169,6 +190,11 @@ class LiveKitVoiceConnection implements VoiceConnection {
   Future<void> setMic(bool on) async {
     await _room?.localParticipant?.setMicrophoneEnabled(on);
     _micOn = on;
+  }
+
+  @override
+  Future<void> setSpeaker(bool on) async {
+    await lk.AudioManager.instance.setSpeakerOutputPreferred(on);
   }
 
   @override
@@ -222,6 +248,17 @@ class VoiceRoomService extends ChangeNotifier {
   bool micOn = true;
   Set<String> speakers = const {};
 
+  /// وضع «قعدة واحدة»: العيلة في أوضة واحدة فعلًا — السبيكر
+  /// بيتقفل على الجهاز ده (الصوت من سماعة الأذن) عشان صوت
+  /// باقي التليفونات ما يرجعش للمايك كصدى. اختياري، مقفول
+  /// افتراضيًا، والسلوك العادي ما بيتغيرش طول ما هو مقفول.
+  bool oneRoomMode = false;
+
+  /// وضع «اضغط واتكلم»: المايك مقفول دايمًا إلا واللاعب
+  /// دايس على زرار المايك. اختياري، مقفول افتراضيًا — وطول
+  /// ما هو مقفول زرار المايك بيشتغل تبديل عادي زي دايمًا.
+  bool pttMode = false;
+
   VoiceConfig get config => _config;
 
   /// الإعدادات بتوصل من AppShell بعد الإنشاء (ثوابت main.dart).
@@ -269,6 +306,19 @@ class VoiceRoomService extends ChangeNotifier {
       await conn.connect(token.url, token.token);
       joined = true;
       micOn = conn.micOn;
+      // الأوضاع الاختيارية المفعّلة قبل الدخول بتتطبق فورًا:
+      // قعدة واحدة = سماعة أذن، واضغط واتكلم = مايك مقفول.
+      if (oneRoomMode) {
+        try {
+          await conn.setSpeaker(false);
+        } catch (_) {}
+      }
+      if (pttMode && micOn) {
+        try {
+          await conn.setMic(false);
+          micOn = false;
+        } catch (_) {}
+      }
       return VoiceJoinResult.joined;
     } catch (_) {
       await _dropConnection();
@@ -290,6 +340,62 @@ class VoiceRoomService extends ChangeNotifier {
     } catch (_) {
       // المايك يفضل على حاله — اللعبة مش بتتأثر
     }
+  }
+
+  /// تفعيل/إلغاء وضع «قعدة واحدة»: بيوجّه صوت الجهاز ده
+  /// لسماعة الأذن بدل السبيكر (والعكس عند الإلغاء) فورًا لو
+  /// إحنا جوّه الروم، وبيتطبق عند الدخول لو اتفعّل قبله.
+  Future<void> setOneRoomMode(bool on) async {
+    if (oneRoomMode == on) return;
+    oneRoomMode = on;
+    notifyListeners();
+    final conn = _connection;
+    if (!joined || conn == null) return;
+    try {
+      await conn.setSpeaker(!on);
+    } catch (_) {
+      // التوجيه يفضل على حاله — اللعبة مش بتتأثر
+    }
+  }
+
+  /// تفعيل/إلغاء وضع «اضغط واتكلم»: التفعيل بيقفل المايك
+  /// فورًا (الكلام بقى بالضغط بس)، والإلغاء بيرجّع زرار
+  /// المايك للتبديل العادي من غير ما يفتح المايك من نفسه.
+  Future<void> setPttMode(bool on) async {
+    if (pttMode == on) return;
+    pttMode = on;
+    notifyListeners();
+    if (on && joined && micOn) {
+      final conn = _connection;
+      if (conn == null) return;
+      try {
+        await conn.setMic(false);
+        micOn = false;
+        notifyListeners();
+      } catch (_) {}
+    }
+  }
+
+  /// بداية الكلام في وضع اضغط واتكلم (الزرار اتداس).
+  Future<void> pttStart() async {
+    final conn = _connection;
+    if (!pttMode || !joined || conn == null || micOn) return;
+    try {
+      await conn.setMic(true);
+      micOn = true;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// نهاية الكلام في وضع اضغط واتكلم (الزرار اتساب).
+  Future<void> pttStop() async {
+    final conn = _connection;
+    if (!pttMode || !joined || conn == null || !micOn) return;
+    try {
+      await conn.setMic(false);
+      micOn = false;
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> leave() async {

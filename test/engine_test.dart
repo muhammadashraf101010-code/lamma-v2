@@ -199,32 +199,55 @@ void main() {
         return s;
       }
 
+      // فائز طبيعي مختلف لكل لقب (قاعدة «لقب واحد لكل لاعب»
+      // بتخلي التوزيع على لاعيبة مختلفة)
       final fast = add('p1', 'سريع');
       fast.correctTimeSum = 4000;
-      fast.correctTimeCount = 2; // أسرع متوسط + أكتر صح + أطول سلسلة
-      fast.correctCount = 5;
-      fast.bestStreak = 3;
+      fast.correctTimeCount = 2; // أسرع متوسط: ثانيتين
+      fast.correctCount = 2;
+      fast.bestStreak = 1;
       fast.answered = 4;
-      final other = add('p2', 'هادي');
-      other.correctTimeSum = 9000;
-      other.correctTimeCount = 1;
-      other.correctCount = 1;
-      other.bestStreak = 1;
-      other.answered = 4;
+      final streaky = add('p2', 'الشيخ');
+      streaky.correctTimeSum = 9000;
+      streaky.correctTimeCount = 1;
+      streaky.correctCount = 1;
+      streaky.bestStreak = 3; // أطول سلسلة
+      streaky.answered = 4;
+      final brainy = add('p3', 'الملك');
+      brainy.correctTimeSum = 8000;
+      brainy.correctTimeCount = 1;
+      brainy.correctCount = 5; // أكتر إجابات صح
+      brainy.bestStreak = 1;
+      brainy.answered = 3;
+      final present = add('p4', 'الحاضر');
+      present.correctCount = 0;
+      present.answered = 4; // جاوب على كل الأسئلة
+      final lovedP = add('p5', 'المحبوب');
+      lovedP.answered = 2;
+      final guesserP = add('p6', 'المخمن');
+      guesserP.answered = 2;
 
-      final titles = {
-        for (final a in e.computeAwards(4)) a['title'] as String,
-      };
+      final awards = e.computeAwards(4);
+      final titles = {for (final a in awards) a['title'] as String};
       expect(titles, {
         'أسرع صباع',
         'شيخ الحارة',
         'ملك القعدة',
         'بتاع الكل',
       });
+      // وكل لقب راح لصاحبه الطبيعي، ومحدش خد لقبين
+      final whoByTitle = {
+        for (final a in awards) a['title'] as String: a['who'] as String,
+      };
+      expect(whoByTitle['أسرع صباع'], 'سريع');
+      expect(whoByTitle['شيخ الحارة'], 'الشيخ');
+      expect(whoByTitle['ملك القعدة'], 'الملك');
+      expect(whoByTitle['بتاع الكل'], 'الحاضر');
+      expect(whoByTitle.values.toSet().length, whoByTitle.length);
 
       // أول ما يبقى فيه أصوات وضربات أغلبية، اللقبين بيظهروا
-      other.votesReceived = 3;
-      other.majorityHits = 2;
+      lovedP.votesReceived = 3;
+      guesserP.majorityHits = 2;
       final titles2 = {
         for (final a in e.computeAwards(4)) a['title'] as String,
       };
@@ -236,6 +259,103 @@ void main() {
         'أكتر واحد محبوب',
         'ملك التخمين',
       });
+    });
+  });
+
+  group('الجوائز: لقب واحد لكل لاعب (قاعدة أبو وتين)', () {
+    PlayerStats addTo(GameEngine e, String id, String name) {
+      final s = PlayerStats(
+        PlayerInfo(id: id, name: name, emoji: '🦁', color: '#fff'),
+      );
+      e.players[id] = s;
+      return s;
+    }
+
+    test('اللي مكّسح كل حاجة بياخد لقب واحد، والباقي بيعدّي للوصيف', () {
+      final e = GameEngine();
+      final champ = addTo(e, 'c', 'البطل');
+      champ.correctTimeSum = 2000;
+      champ.correctTimeCount = 2; // الأسرع
+      champ.correctCount = 6; // أكتر صح
+      champ.bestStreak = 4; // أطول سلسلة
+      champ.answered = 4;
+      final second = addTo(e, 's', 'الوصيف');
+      second.correctTimeSum = 6000;
+      second.correctTimeCount = 1;
+      second.correctCount = 3;
+      second.bestStreak = 2;
+      second.answered = 4;
+      final third = addTo(e, 't', 'التالت');
+      third.correctTimeSum = 9000;
+      third.correctTimeCount = 1;
+      third.correctCount = 1;
+      third.bestStreak = 1;
+      third.answered = 4;
+
+      final awards = e.computeAwards(4);
+      final whos = [for (final a in awards) a['who'] as String];
+      // محدش واخد لقبين: ٣ لاعيبة = ٣ ألقاب بالكتير، و«بتاع
+      // الكل» (الكل متعادل فيه) بيعدّي عشان مرشحيه كلهم خدوا
+      expect(whos.toSet().length, whos.length);
+      expect(awards.length, 3);
+      expect(whos, containsAll(['البطل', 'الوصيف', 'التالت']));
+      // البطل خد لقب واحد بس — أقوى ألقابه هامشًا (أسرع صباع:
+      // فرق نسبي 0.83 عن الوصيف)
+      final champTitles = [
+        for (final a in awards)
+          if (a['who'] == 'البطل') a['title'],
+      ];
+      expect(champTitles, ['أسرع صباع']);
+      final byTitle = {
+        for (final a in awards) a['title'] as String: a['who'] as String,
+      };
+      expect(byTitle['شيخ الحارة'], 'الوصيف');
+      expect(byTitle['ملك القعدة'], 'التالت');
+    });
+
+    test('لقب مرشحه الوحيد مش بيضيع لو صاحبه خد لقب تاني أقوى هامش', () {
+      final e = GameEngine();
+      final a = addTo(e, 'a', 'أ');
+      a.correctTimeSum = 1000;
+      a.correctTimeCount = 1; // أسرع بفرق ضخم
+      a.correctCount = 1;
+      a.bestStreak = 5; // مرشح شيخ الحارة الوحيد
+      a.answered = 2;
+      final b = addTo(e, 'b', 'ب');
+      b.correctTimeSum = 9000;
+      b.correctTimeCount = 1;
+      b.correctCount = 1;
+      b.bestStreak = 1;
+      b.answered = 2;
+
+      final awards = e.computeAwards(2);
+      final byTitle = {
+        for (final x in awards) x['title'] as String: x['who'] as String,
+      };
+      // شيخ الحارة مرشحه الوحيد «أ» — بياخده هو (هامش لا نهائي
+      // بيتوزع الأول)، وأسرع صباع بيعدّي لـ«ب»
+      expect(byTitle['شيخ الحارة'], 'أ');
+      expect(byTitle['أسرع صباع'], 'ب');
+    });
+
+    test('لاعب واحد مهيمن على كل حاجة: لقب واحد من غير أي كراش', () {
+      final e = GameEngine();
+      final solo = addTo(e, 'x', 'الوحيد');
+      solo.correctTimeSum = 3000;
+      solo.correctTimeCount = 3;
+      solo.correctCount = 5;
+      solo.bestStreak = 3;
+      solo.answered = 4;
+      solo.votesReceived = 2;
+      solo.majorityHits = 2;
+
+      final awards = e.computeAwards(4);
+      expect(awards.length, 1);
+      expect(awards.single['who'], 'الوحيد');
+    });
+
+    test('من غير لاعيبة أصلًا: قايمة فاضية', () {
+      expect(GameEngine().computeAwards(10), isEmpty);
     });
   });
 }

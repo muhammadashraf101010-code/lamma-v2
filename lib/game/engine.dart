@@ -214,11 +214,23 @@ class GameEngine {
   /// [running] هي حالة اللعبة دلوقتي: لو شغالة، أي حد جديد على
   /// المحرك بيبقى متفرج لحد الجيم الجاي؛ ولو واقفة (لوبي)،
   /// المتفرجين بيترقّوا لاعيبة — نفس syncEnginePlayers في الويب.
-  void syncPlayers(List<PlayerInfo> roster, {bool running = false}) {
+  /// [committed] (اختياري): معرّفات لاعيبة اللوبي الملتزمين
+  /// اللي المضيف خزّنهم لحظة بداية الجيم. لو حد فيهم اتصنّف
+  /// متفرج بالغلط (سباق حضور: ما كانش في نسخة المضيف لحظة
+  /// البدء وظهر بعدها)، بيترقّى لاعب فورًا بدل ما يفضل متفرج
+  /// طول الجيم — اللي دخلوا متأخرين فعلًا (بره اللقطة) بيضلوا
+  /// متفرجين زي ما هما.
+  void syncPlayers(
+    List<PlayerInfo> roster, {
+    bool running = false,
+    Set<String>? committed,
+  }) {
     final alive = <String>{};
+    final byId = <String, PlayerInfo>{};
     for (final p in roster) {
       if (p.display) continue;
       alive.add(p.id);
+      byId[p.id] = p;
       final existing = players[p.id];
       if (existing == null) {
         if (running) {
@@ -228,6 +240,16 @@ class GameEngine {
         }
       } else {
         existing.info = p;
+      }
+    }
+    // تصحيح سباق البداية: متفرج كان في لقطة اللوبي الملتزمة
+    // بيترقّى لاعب — مكانه اتعمل له سجل وبنفضيه من المتفرجين.
+    if (running && committed != null) {
+      for (final id in committed) {
+        if (spectators.contains(id) && byId.containsKey(id)) {
+          spectators.remove(id);
+          players[id] = PlayerStats(byId[id]!);
+        }
       }
     }
     // متفرج خرج من الغرفة أصلًا — نشيله من قايمة الانتظار
@@ -494,103 +516,169 @@ class GameEngine {
     }
   }
 
-  /// ألقاب نهاية اللعبة — نفس ألقاب وشروط ونصوص نسخة الويب حرفيًا.
+  /// ألقاب نهاية اللعبة — نفس ألقاب وشروط ونصوص نسخة الويب
+  /// حرفيًا، بقاعدة أبو وتين الإضافية: **كل لاعب لقب واحد بس**
+  /// — اللقب اللي هو أقوى واحد فيه فعلًا. بنحسب لكل لقب
+  /// مرشحيه مرتبين و«هامش فوز» الأول (فرقه النسبي عن اللي
+  /// بعده)، وبنوزّع من أقوى هامش لأضعفه: اللي خد لقب بيعدّي
+  /// في باقي الألقاب، فاللقب بيروح للي بعده في الترتيب — ولو
+  /// مفيش مرشح تاني مؤهل، اللقب بيعدّي (زي ما «أكتر واحد
+  /// محبوب» بيعدّي أصلًا من غير بيانات تصويت).
   List<Map<String, dynamic>> computeAwards(int totalRounds) {
-    final awards = <Map<String, dynamic>>[];
     final ps = players.values.toList();
-    if (ps.isEmpty) return awards;
+    if (ps.isEmpty) return const [];
 
-    final withCorrect = ps.where((p) => p.correctTimeCount > 0).toList();
-    if (withCorrect.isNotEmpty) {
-      // الويب بيستخدم reduce بشرط (<=): أول أسرع لاعب بيفضل عند التساوي
-      var fast = withCorrect.first;
-      for (final p in withCorrect.skip(1)) {
-        if (p.correctTimeSum / p.correctTimeCount <
-            fast.correctTimeSum / fast.correctTimeCount) {
-          fast = p;
+    final races = <_AwardRace>[
+      // أسرع صباع: أقل متوسط وقت إجابة صح — عند التساوي أول
+      // أسرع لاعب بيفضل (ترتيب ثابت زي reduce الويب بشرط <)
+      if (ps.any((p) => p.correctTimeCount > 0))
+        _AwardRace(
+          emoji: '⚡',
+          title: 'أسرع صباع',
+          candidates: stableSorted(
+            ps.where((p) => p.correctTimeCount > 0),
+            (a, b) => (a.correctTimeSum / a.correctTimeCount).compareTo(
+              b.correctTimeSum / b.correctTimeCount,
+            ),
+          ),
+          metric: (p) => p.correctTimeSum / p.correctTimeCount,
+          lowerBetter: true,
+          detail: (p) =>
+              'بيجاوب صح في ${(p.correctTimeSum / p.correctTimeCount / 1000).toStringAsFixed(1)} ثانية… قبل ما السؤال يخلص يتقال',
+        ),
+      // شيخ الحارة: أطول سلسلة إجابات صح (٢ على الأقل)
+      if (ps.any((p) => p.bestStreak >= 2))
+        _AwardRace(
+          emoji: '🔥',
+          title: 'شيخ الحارة',
+          candidates: stableSorted(
+            ps.where((p) => p.bestStreak >= 2),
+            (a, b) => b.bestStreak.compareTo(a.bestStreak),
+          ),
+          metric: (p) => p.bestStreak.toDouble(),
+          detail: (p) =>
+              '${p.bestStreak} إجابات صح ورا بعض… عارف كل حاجة وزيادة',
+        ),
+      // ملك القعدة: أكتر إجابات صح (وكسر التعادل بالنقط)
+      if (ps.any((p) => p.correctCount > 0))
+        _AwardRace(
+          emoji: '👑',
+          title: 'ملك القعدة',
+          candidates: stableSorted(
+            ps.where((p) => p.correctCount > 0),
+            (a, b) {
+              final c = b.correctCount.compareTo(a.correctCount);
+              return c != 0 ? c : b.score.compareTo(a.score);
+            },
+          ),
+          metric: (p) => p.correctCount.toDouble(),
+          detail: (p) =>
+              'أكتر واحد جاوب صح الليلة دي: ${p.correctCount} إجابات',
+        ),
+      // بتاع الكل: جاوب على كل الأسئلة
+      if (totalRounds > 0 && ps.any((p) => p.answered >= totalRounds))
+        _AwardRace(
+          emoji: '🎈',
+          title: 'بتاع الكل',
+          candidates: stableSorted(
+            ps.where((p) => p.answered >= totalRounds),
+            (a, b) => b.answered.compareTo(a.answered),
+          ),
+          metric: (p) => p.answered.toDouble(),
+          detail: (_) => 'ما فاتوش ولا سؤال… حاضر في كل حتة',
+        ),
+      // أكتر واحد محبوب: أكتر أصوات في جولات «مين أكتر حد» —
+      // بيعدّي بأمان لو مفيش بيانات تصويت أصلًا (قاعدة الويب)
+      if (ps.any((p) => p.votesReceived > 0))
+        _AwardRace(
+          emoji: '💛',
+          title: 'أكتر واحد محبوب',
+          candidates: stableSorted(
+            ps.where((p) => p.votesReceived > 0),
+            (a, b) => b.votesReceived.compareTo(a.votesReceived),
+          ),
+          metric: (p) => p.votesReceived.toDouble(),
+          detail: (p) =>
+              'العيلة صوّتت له ${p.votesReceived} مرة في جولات «مين أكتر حد»… محبوب رسميًا',
+        ),
+      // ملك التخمين: أكتر مرة كان مع الأغلبية
+      if (ps.any((p) => p.majorityHits > 0))
+        _AwardRace(
+          emoji: '🎯',
+          title: 'ملك التخمين',
+          candidates: stableSorted(
+            ps.where((p) => p.majorityHits > 0),
+            (a, b) => b.majorityHits.compareTo(a.majorityHits),
+          ),
+          metric: (p) => p.majorityHits.toDouble(),
+          detail: (p) =>
+              'كان مع الأغلبية ${p.majorityHits} مرة… قاري دماغ العيلة كلها',
+        ),
+    ];
+
+    // التوزيع الجشع: أقوى هامش فوز الأول، وكل لاعب بياخد
+    // لقب واحد بس — اللقب اللي دوره بيعدّي للي بعده في مرشحيه.
+    final byMargin = stableSorted(
+      races,
+      (a, b) => b.margin.compareTo(a.margin),
+    );
+    final holders = <String, PlayerStats>{}; // title -> player
+    final taken = <String>{}; // معرّفات اللي خدوا لقب خلاص
+    for (final r in byMargin) {
+      for (final cand in r.candidates) {
+        if (taken.add(cand.info.id)) {
+          holders[r.title] = cand;
+          break;
         }
       }
-      final avgSec = fast.correctTimeSum / fast.correctTimeCount / 1000;
-      awards.add({
-        'emoji': '⚡',
-        'title': 'أسرع صباع',
-        'who': fast.info.name,
-        'detail':
-            'بيجاوب صح في ${avgSec.toStringAsFixed(1)} ثانية… قبل ما السؤال يخلص يتقال',
-      });
     }
 
-    final streakyList = stableSorted(
-      ps.where((p) => p.bestStreak >= 2),
-      (a, b) => b.bestStreak.compareTo(a.bestStreak),
-    );
-    if (streakyList.isNotEmpty) {
-      final streaky = streakyList.first;
-      awards.add({
-        'emoji': '🔥',
-        'title': 'شيخ الحارة',
-        'who': streaky.info.name,
-        'detail':
-            '${streaky.bestStreak} إجابات صح ورا بعض… عارف كل حاجة وزيادة',
-      });
-    }
+    // الإخراج بترتيب الألقاب المعتاد، والتفاصيل من إحصائيات
+    // اللي خد اللقب فعلًا (حتى لو كان الوصيف).
+    return [
+      for (final r in races)
+        if (holders[r.title] != null)
+          {
+            'emoji': r.emoji,
+            'title': r.title,
+            'who': holders[r.title]!.info.name,
+            'detail': r.detail(holders[r.title]!),
+          },
+    ];
+  }
+}
 
-    final brainiac = stableSorted(ps, (a, b) {
-      final c = b.correctCount.compareTo(a.correctCount);
-      return c != 0 ? c : b.score.compareTo(a.score);
-    }).first;
-    if (brainiac.correctCount > 0) {
-      awards.add({
-        'emoji': '👑',
-        'title': 'ملك القعدة',
-        'who': brainiac.info.name,
-        'detail':
-            'أكتر واحد جاوب صح الليلة دي: ${brainiac.correctCount} إجابات',
-      });
-    }
+/// سباق لقب واحد في computeAwards: مرشحون مرتبون من الأفضل
+/// (نفس شروط وترتيب اللقب الأصلي بالحرف) + قياس رقمي لهامش
+/// الفوز + نص التفاصيل من إحصائيات حامل اللقب.
+class _AwardRace {
+  const _AwardRace({
+    required this.emoji,
+    required this.title,
+    required this.candidates,
+    required this.metric,
+    this.lowerBetter = false,
+    required this.detail,
+  });
 
-    final everywhere = stableSorted(
-      ps,
-      (a, b) => b.answered.compareTo(a.answered),
-    ).first;
-    if (everywhere.answered >= totalRounds && totalRounds > 0) {
-      awards.add({
-        'emoji': '🎈',
-        'title': 'بتاع الكل',
-        'who': everywhere.info.name,
-        'detail': 'ما فاتوش ولا سؤال… حاضر في كل حتة',
-      });
-    }
+  final String emoji;
+  final String title;
+  final List<PlayerStats> candidates;
 
-    final loved = stableSorted(
-      ps,
-      (a, b) => b.votesReceived.compareTo(a.votesReceived),
-    ).first;
-    if (loved.votesReceived > 0) {
-      awards.add({
-        'emoji': '💛',
-        'title': 'أكتر واحد محبوب',
-        'who': loved.info.name,
-        'detail':
-            'العيلة صوّتت له ${loved.votesReceived} مرة في جولات «مين أكتر حد»… محبوب رسميًا',
-      });
-    }
+  /// قيمة القياس: الأعلى أفضل، إلا لو [lowerBetter] (الوقت).
+  final double Function(PlayerStats) metric;
+  final bool lowerBetter;
+  final String Function(PlayerStats) detail;
 
-    final guesser = stableSorted(
-      ps,
-      (a, b) => b.majorityHits.compareTo(a.majorityHits),
-    ).first;
-    if (guesser.majorityHits > 0) {
-      awards.add({
-        'emoji': '🎯',
-        'title': 'ملك التخمين',
-        'who': guesser.info.name,
-        'detail':
-            'كان مع الأغلبية ${guesser.majorityHits} مرة… قاري دماغ العيلة كلها',
-      });
-    }
-
-    return awards;
+  /// هامش فوز الأول: فرقه النسبي عن اللي بعده. مرشح وحيد =
+  /// لا نهائي (اللقب بتاعه هو بس — بيتوزّع الأول عشان ما
+  /// يضيعش)، والتعادل التام = صفر.
+  double get margin {
+    if (candidates.length < 2) return double.infinity;
+    final top = metric(candidates[0]);
+    final second = metric(candidates[1]);
+    if (lowerBetter) return second > 0 ? (second - top) / second : 0;
+    return top > 0 ? (top - second) / top : 0;
   }
 }
 

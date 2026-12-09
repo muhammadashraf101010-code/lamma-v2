@@ -5,6 +5,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalCupertinoLocalizations, GlobalMaterialLocalizations;
+import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -37,6 +38,17 @@ const String kVoiceTokenEndpoint =
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // تهيئة LiveKit قبل أي اتصال بغرفة صوت: جلسة الصوت بوضع
+  // «اتصال» (communication) من أول لحظة — أندرويد بيقرأ خصائص
+  // التشغيل وقت إنشاء جهاز الصوت، والوضع ده هو اللي بيخلي
+  // إلغاء الصدى وكتم الضوضاء يشتغلوا بظبطتهم الصح (تشخيص
+  // الصدى). أي فشل هنا ما يوقفش اللعبة أبدًا.
+  try {
+    await lk.LiveKitClient.initialize(
+      // ignore: experimental_member_use
+      initialAudioSessionOptions: const lk.AudioSessionOptions.communication(),
+    );
+  } catch (_) {}
   try {
     await Supabase.initialize(
       url: kSupabaseUrl,
@@ -82,12 +94,13 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final GameController _controller = GameController();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller.voice.configure(
       const VoiceConfig(
         enabled: kVoiceEnabled,
@@ -134,8 +147,18 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// رجوع التطبيق للواجهة: أي حالة فاتتنا وإحنا في الخلفية
+  /// (القناة نايمة/النت مقطوع) بتتجاب بطلب مزامنة من المضيف.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _controller.requestResync();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     super.dispose();
   }

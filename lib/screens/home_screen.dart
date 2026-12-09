@@ -87,12 +87,13 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!_muted) Sfx.instance.click();
   }
 
-  /// نسخ نص مشاركة الكود الجاهز (نفس سلوك نسخة الويب).
+  /// نسخ الكود: حروف الكود بس، من غير أي كلام حواليه — عشان
+  /// يتلزق في خانة الانضمام على طول (طلب أبو وتين).
   Future<void> _copyCreateCode() async {
     Sfx.instance.click();
     final code = _c.ensurePendingCode();
     try {
-      await Clipboard.setData(ClipboardData(text: shareTextFor(code)));
+      await Clipboard.setData(ClipboardData(text: code));
       _c.toastHandler?.call('اتنسخ الكود 📋 ابعته للعيلة في أي حتة');
     } catch (_) {
       _c.toastHandler?.call('الكود هو: $code — اكتبه وابعته بنفسك 📋');
@@ -100,13 +101,36 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// مشاركة الكود: مفيش إضافة مشاركة نظام في المشروع، فالمشاركة
-  /// هنا = نسخ نفس نص المشاركة (النسخ بيوصّل لنفس النتيجة).
-  Future<void> _shareCreateCode() => _copyCreateCode();
-
-  /// تدوير الكود الجاهز قبل فتح الغرفة.
-  void _newCreateCode() {
+  /// هنا = نسخ نص الدعوة (سطر قصير والكود لوحده في سطر).
+  Future<void> _shareCreateCode() async {
     Sfx.instance.click();
-    _c.refreshPendingCode();
+    final code = _c.ensurePendingCode();
+    try {
+      await Clipboard.setData(ClipboardData(text: shareTextFor(code)));
+      _c.toastHandler?.call('اتنسخ نص الدعوة 📋 ابعته للعيلة في أي حتة');
+    } catch (_) {
+      _c.toastHandler?.call('الكود هو: $code — اكتبه وابعته بنفسك 📋');
+    }
+  }
+
+  /// «تغيير الكود»: كود عيلة ثابت جديد بيحل محل القديم.
+  void _changeFamilyCode() {
+    Sfx.instance.click();
+    _c.changeFamilyCode();
+    setState(() {});
+  }
+
+  /// «كود جديد للمرة دي»: كود عشوائي للغرفة دي بس.
+  void _oneOffCode() {
+    Sfx.instance.click();
+    _c.useOneOffCode();
+    setState(() {});
+  }
+
+  /// رجوع الكود الجاهز لكود العيلة الثابت.
+  void _backToFamilyCode() {
+    Sfx.instance.click();
+    _c.useFamilyCode();
     setState(() {});
   }
 
@@ -299,17 +323,29 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// كارت الكود الجاهز: الكود بيظهر للمضيف من أول ما يفتح
-  /// مشهد الإنشاء — ينسخه أو يشاركه أو يدوّره، وبعدين يفتح
-  /// الغرفة بنفس الكود.
+  /// مشهد الإنشاء — والافتراضي هو كود العيلة الثابت (نفس
+  /// الكود كل مرة)؛ يقدر يغيّره نهائيًا، أو ياخد كود للمرة
+  /// دي بس، وينسخ حروف الكود بس أو يشارك نص الدعوة.
   Widget _pendingCodeCard(BuildContext context) {
     final c = context.lamma;
     final code = _c.ensurePendingCode();
+    final isFamily = _c.isFamilyCodePending;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Text(
+              isFamily ? '🏠 كود العيلة الثابت — هو ده كل مرة' : '🎲 كود للمرة دي بس',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: c.muted,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
             Text(
               code,
               textDirection: TextDirection.ltr,
@@ -350,18 +386,42 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _changeFamilyCode,
+                    child: const Text(
+                      '🔁 تغيير الكود',
+                      style: TextStyle(fontSize: 13.5),
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: _newCreateCode,
+                    onPressed: _oneOffCode,
                     child: const Text(
-                      '🎲 كود جديد',
+                      '🎲 كود جديد للمرة دي',
                       style: TextStyle(fontSize: 13.5),
                     ),
                   ),
                 ),
               ],
             ),
+            if (!isFamily) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: _backToFamilyCode,
+                child: const Text(
+                  '🏠 ارجع لكود العيلة الثابت',
+                  style: TextStyle(fontSize: 13.5),
+                ),
+              ),
+            ],
           ],
         ),
       ),

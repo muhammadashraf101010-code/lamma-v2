@@ -106,6 +106,14 @@ class GameController extends ChangeNotifier {
           savedIdentity = decoded.map((k, v) => MapEntry(k, v.toString()));
         }
       }
+      // كود العيلة الثابت المحفوظ (بيتولّد وبيتحفظ أول مرة)
+      final savedCode = prefs.getString('lamma_family_code');
+      if (savedCode != null && savedCode.length == 6) {
+        _familyCode = savedCode;
+      } else if (_familyCode == null) {
+        _familyCode = _genCode(_rng);
+        await prefs.setString('lamma_family_code', _familyCode!);
+      }
     } catch (_) {}
     banks = await QuestionBanks.load();
     banksReady = true;
@@ -167,14 +175,63 @@ class GameController extends ChangeNotifier {
     return c;
   }
 
-  /// الكود الجاهز المعروض في شاشة الإنشاء: بيتولّد مرة واحدة
-  /// وبيفضل ثابت طول ما المضيف بيظبط وبيشارك، لحد ما يدوّره
-  /// بنفسه أو يخرج من غرفة ويرجع.
-  String ensurePendingCode() => pendingCode ??= _genCode(_rng);
+  /// كود العيلة الثابت (اقتراح ماما وبابا): كود واحد دائم
+  /// للمضيف محفوظ على جهازه — الغرفة بتتفتح بيه كل مرة بدل
+  /// كود جديد كل مرة. بيتولّد مرة واحدة أول استخدام وبيفضل
+  /// ثابت لحد ما المضيف يغيّره بنفسه من شاشة الإنشاء.
+  String? _familyCode;
 
-  /// زر «كود جديد»: تدوير الكود الجاهز قبل فتح الغرفة.
-  void refreshPendingCode() {
+  String? get familyCode => _familyCode;
+
+  /// الكود الجاهز المعروض دلوقتي هو كود العيلة الثابت؟
+  bool get isFamilyCodePending =>
+      pendingCode != null && pendingCode == _familyCode;
+
+  Future<void> _saveFamilyCode(String code) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('lamma_family_code', code);
+    } catch (_) {}
+  }
+
+  /// الكود الجاهز المعروض في شاشة الإنشاء: الافتراضي هو كود
+  /// العيلة الثابت (بيتولّد ويتحفظ أول مرة بس)، وبيفضل ثابت
+  /// طول ما المضيف بيظبط وبيشارك — إلا لو اختار كود للمرة دي.
+  String ensurePendingCode() {
+    if (pendingCode != null) return pendingCode!;
+    final fam = _familyCode;
+    if (fam != null) return pendingCode = fam;
+    // لسه ما اتحمّلش (أو أول مرة خالص): بنولّد واحد وبنعتمده
+    // كود العيلة الثابت وبنحفظه.
+    final code = _genCode(_rng);
+    _familyCode = code;
+    pendingCode = code;
+    unawaited(_saveFamilyCode(code));
+    return code;
+  }
+
+  /// زر «تغيير الكود»: كود عيلة ثابت جديد بيحل محل القديم
+  /// وبيتحفظ — القديم بيتلغي من اللحظة دي.
+  void changeFamilyCode() {
+    final code = _genCode(_rng);
+    _familyCode = code;
+    pendingCode = code;
+    unawaited(_saveFamilyCode(code));
+    notifyListeners();
+  }
+
+  /// زر «كود جديد للمرة دي»: كود عشوائي للغرفة دي بس —
+  /// كود العيلة الثابت ما بيتلمسش وبيرجع افتراضي بعد الخروج.
+  void useOneOffCode() {
     pendingCode = _genCode(_rng);
+    notifyListeners();
+  }
+
+  /// رجوع الكود الجاهز لكود العيلة الثابت بعد كود المرة دي.
+  void useFamilyCode() {
+    final fam = _familyCode;
+    if (fam == null) return;
+    pendingCode = fam;
     notifyListeners();
   }
 
@@ -193,10 +250,11 @@ class GameController extends ChangeNotifier {
         host: true,
       );
       // الغرفة بتتفتح بالكود الجاهز اللي المضيف شاركه خلاص —
-      // مش بكود جديد بيتولّد لحظة الضغط (نفس نسخة الويب).
-      roomCode = pendingCode ?? _genCode(_rng);
+      // والافتراضي بتاعه هو كود العيلة الثابت.
+      roomCode = ensurePendingCode();
       demoMode = false;
       isDisplay = false;
+      final versionAtJoin = _rosterVersion;
       await _room.join(
         code: roomCode!,
         me: me!,
@@ -205,7 +263,26 @@ class GameController extends ChangeNotifier {
         onMeta: _applyMeta,
         onAnswer: _onAnswerBroadcast,
         onJoin: _onPeerJoin,
+        onSyncRequest: _onSyncRequest,
+        onSubscribed: _onSubscribed,
       );
+      // حارس تصادم كود العيلة: الكود ثابت ومشترك، فممكن حد من
+      // العيلة يكون فاتح نفس الغرفة أصلًا — لو فيه مضيف تاني
+      // في القناة، بدخل كلاعب بدل ما أبقى مضيف تاني يبث حالات
+      // متضاربة فوق حالاته.
+      if (await _waitForOtherHost(versionAtJoin)) {
+        me = PlayerInfo(
+          id: me!.id,
+          name: me!.name,
+          emoji: me!.emoji,
+          color: me!.color,
+        );
+        await _room.retrack(me!);
+        _toast(
+          'الغرفة دي مفتوحة أصلًا 🏠 دخلت كلاعب — اللي فتحها قبلك هو المضيف',
+        );
+        requestResync();
+      }
       Sfx.instance.click();
       screen = AppScreen.lobby;
     } catch (_) {
@@ -246,6 +323,8 @@ class GameController extends ChangeNotifier {
         onMeta: _applyMeta,
         onAnswer: _onAnswerBroadcast,
         onJoin: _onPeerJoin,
+        onSyncRequest: _onSyncRequest,
+        onSubscribed: _onSubscribed,
       );
       if (!await _waitForHost()) {
         _toast(
@@ -272,6 +351,28 @@ class GameController extends ChangeNotifier {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }
     return roster.any((p) => p.host);
+  }
+
+  /// فيه مضيف تاني غيري حاضر في القناة؟ (حارس تصادم إنشاء
+  /// غرفة بكود العيلة الثابت) — حضور اللي سبقونا بيوصل مع
+  /// أول مزامنة حضور بعد الاشتراك، فبنستناها ونديها مهلة
+  /// صغيرة وخلاص، بدل انتظار ثابت بيبطّأ كل إنشاء عادي.
+  Future<bool> _waitForOtherHost(int versionAtJoin) async {
+    bool other() => roster.any((p) => p.host && p.id != _myPid);
+    int elapsed() => clock.now().millisecondsSinceEpoch;
+    final t0 = elapsed();
+    // أول مزامنة حضور بعد الدخول ( بسقف أمان)
+    while (_rosterVersion == versionAtJoin && elapsed() - t0 < 2500) {
+      if (other()) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    // مهلة صغيرة لأي تحديث تاني وراها
+    final t1 = elapsed();
+    while (elapsed() - t1 < 600) {
+      if (other()) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    return other();
   }
 
   Future<void> openDisplay(String code) async {
@@ -303,6 +404,8 @@ class GameController extends ChangeNotifier {
         onState: _applyState,
         onMeta: _applyMeta,
         onAnswer: _onAnswerBroadcast,
+        onSyncRequest: _onSyncRequest,
+        onSubscribed: _onSubscribed,
       );
       screen = AppScreen.display;
     } catch (_) {
@@ -385,7 +488,7 @@ class GameController extends ChangeNotifier {
     if (!demoMode) await _room.killConnection();
     roster = [];
     roomCode = null;
-    pendingCode = null; // الكود الجاهز بيتصفّر: الرجوع بيجهّز غيره
+    pendingCode = null; // الكود الجاهز بيتصفّر: الرجوع بيجهّز كود العيلة الثابت
     demoMode = false;
     isDisplay = false;
     gameState = null;
@@ -404,27 +507,60 @@ class GameController extends ChangeNotifier {
   }
 
   // ---------------- أحداث الغرفة ----------------
+  /// عدّاد تحديثات الحضور — حارس تصادم الإنشاء بيستنى أول
+  /// تحديث بعد الدخول بدل ما يستنى وقت ثابت على الفاضي.
+  int _rosterVersion = 0;
+
   void _onRoster(List<PlayerInfo> list) {
+    _rosterVersion++;
     roster = list;
     if (isHost) _engine.syncPlayers(roster, running: _running);
     notifyListeners();
   }
 
+  /// إعادة بث آخر حالة كاملة من عند المضيف (قايمة المتفرجين
+  /// بتتجدد لحظة البث — اللي بيستلم يشوف دوره صح). نفس الحمولة
+  /// اللي اتبعتت أصلًا، فإعادة البث آمنة: نفس رقم السؤال بيحفظ
+  /// اختيار اللاعب المقفول زي ما هو (نفس _applyState).
+  void _rebroadcastLastState() {
+    final state = lastHostState;
+    if (state == null) return;
+    _room.broadcast('state', {
+      ...state,
+      'spectators': _running ? [..._engine.spectators] : <String>[],
+    });
+  }
+
   void _onPeerJoin() {
     // لاعب دخل في نص اللعبة؟ ابعتله الحالة الحالية عشان يلحقنا
-    // (قايمة المتفرجين بتتجدد لحظة البث — اللي دخل يشوف دوره صح)
     if (isHost && lastHostState != null && !demoMode) {
       Timer(const Duration(milliseconds: 700), () {
-        final state = lastHostState;
-        if (state == null) return;
-        _room.broadcast('state', {
-          ...state,
-          'spectators': _running
-              ? [..._engine.spectators]
-              : <String>[],
-        });
+        if (lastHostState == null) return;
+        _rebroadcastLastState();
       });
     }
+  }
+
+  /// اشتراكي في القناة نجح — الأول أو بعد رجوع قناة ماتت:
+  /// بطلب من المضيف آخر حالة كاملة (sync-request) عشان أي
+  /// حالة فاتتني وأنا بره تتجاب فورًا بدل ما أستنى الانتقال
+  /// الجاي. المضيف نفسه ما بيطلبش (هو مصدر الحالة).
+  void _onSubscribed() {
+    requestResync();
+  }
+
+  /// طلب مزامنة من لاعب: المضيف بيرد بآخر حالة كاملة فورًا.
+  void _onSyncRequest(Map<String, dynamic> payload) {
+    if (!isHost || demoMode || lastHostState == null) return;
+    _rebroadcastLastState();
+  }
+
+  /// اطلب من المضيف آخر حالة كاملة — بيتنادى عند نجاح أي
+  /// اشتراك/إعادة اشتراك، وعند رجوع التطبيق للواجهة (من
+  /// AppShell). من غير قناة حية الـbroadcast بيعدّي بهدوء.
+  void requestResync() {
+    if (isHost || demoMode || roomCode == null) return;
+    _room.broadcast('sync-request', {'playerId': _myPid});
   }
 
   void _onAnswerBroadcast(Map<String, dynamic> p) {
@@ -453,6 +589,16 @@ class GameController extends ChangeNotifier {
 
   // ---------------- محرك المضيف ----------------
   final List<Timer> _timers = [];
+
+  /// نبض المضيف: إعادة بث آخر حالة كاملة كل ~٣ ثواني طول ما
+  /// الجيم شغال — أي لاعب فاتته حالة (نت اتهز في لحظة سؤال)
+  /// بيلحق الحالة الحالية من النبضة الجاية بدل ما يفضل معلّق.
+  Timer? _heartbeat;
+
+  /// لقطة لاعيبة اللوبي الملتزمين لحظة بداية الجيم: حد فيهم
+  /// اتصنّف متفرج بسباق حضور بيترقّى لاعب عند حد السؤال الجاي
+  /// (نفس حارس syncPlayers في المحرك). بتتصفّر مع وقوف المحرك.
+  Set<String> _committedIds = {};
   List<RoundDef> _rounds = [];
   int _idx = -1;
   int _durationMs = 20000;
@@ -474,6 +620,22 @@ class GameController extends ChangeNotifier {
   void _stopEngine() {
     _running = false;
     _clearTimers();
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _committedIds = {};
+  }
+
+  /// بداية نبض إعادة البث (للمضيف الأونلاين بس — الديمو ما
+  /// عندوش قناة أصلًا، والمضيف بيطبّق حالته محليًا على طول).
+  void _startHeartbeat() {
+    _heartbeat?.cancel();
+    if (demoMode || !isHost) {
+      _heartbeat = null;
+      return;
+    }
+    _heartbeat = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (_running) _rebroadcastLastState();
+    });
   }
 
   void _emit(Map<String, dynamic> state) {
@@ -492,6 +654,15 @@ class GameController extends ChangeNotifier {
     if (!isHost || banks == null) return;
     settings = newSettings;
     _engine.syncPlayers(roster);
+    // لقطة الملتزمين بتتاخد قبل التنضيف: لاعيبة المحرك +
+    // حضور اللحظة — لاعب كان في اللوبي ووميض حضوره خفاه من
+    // نسخة المضيف لحظة البدء بيبقى ملتزم برضه، فلو اتصنّف
+    // متفرج بالغلط يترقّى عند حد السؤال الجاي.
+    _committedIds = {
+      ..._engine.players.keys,
+      for (final p in roster)
+        if (!p.display) p.id,
+    };
     // تنضيف أي لاعب شبح مش موجود في قايمة الحضور الحالية قبل
     // ما نبدأ — نفس نسخة الويب.
     _engine.prunePlayers({
@@ -509,6 +680,7 @@ class GameController extends ChangeNotifier {
       return;
     }
     Sfx.instance.cheer();
+    _startHeartbeat();
     _emit({
       'phase': 'getready',
       'index': 0,
@@ -525,7 +697,9 @@ class GameController extends ChangeNotifier {
       _showPodium();
       return;
     }
-    _engine.syncPlayers(roster, running: true);
+    // حدود السؤال: لاعب ملتزم من لقطة اللوبي اتصنّف متفرج
+    // بسباق حضور بيترقّى لاعب هنا قبل ما السؤال يتبعت.
+    _engine.syncPlayers(roster, running: true, committed: _committedIds);
     final round = _rounds[_idx];
     _durationMs = round.durationMs;
     _engine.startRound(_engine.players.values.map((p) => p.info).toList());
@@ -776,6 +950,8 @@ class GameController extends ChangeNotifier {
   void _showPodium() {
     if (!_running) return;
     _running = false;
+    _heartbeat?.cancel();
+    _heartbeat = null;
     final st = _engine.standingsWire();
     final awards = _engine.computeAwards(_rounds.length);
     _emit({'phase': 'podium', 'standings': st, 'awards': awards});

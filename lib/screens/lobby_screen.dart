@@ -3,9 +3,11 @@
 // (تصنيف + عدد الأسئلة + وقت السؤال + مستوى الأسئلة) —
 // نفس الويب. الإعدادات بتبدأ من اللي اتختار في شاشة الإنشاء.
 // ============================================================
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../audio/sfx.dart';
+import '../data/lines.dart';
 import '../game/controller.dart';
 import '../game/engine.dart';
 import '../theme.dart';
@@ -38,6 +40,32 @@ class _LobbyScreenState extends State<LobbyScreen> {
     _count = _c.createSettings.count;
     _seconds = _c.createSettings.seconds;
     _difficulty = _c.createSettings.difficulty;
+  }
+
+  /// نسخ حروف الكود بس — من غير أي كلام حواليه.
+  Future<void> _copyLobbyCode() async {
+    final code = _c.roomCode;
+    if (code == null) return;
+    Sfx.instance.click();
+    try {
+      await Clipboard.setData(ClipboardData(text: code));
+      _c.toastHandler?.call('اتنسخ الكود 📋 ابعته للعيلة في أي حتة');
+    } catch (_) {
+      _c.toastHandler?.call('الكود هو: $code — اكتبه وابعته بنفسك 📋');
+    }
+  }
+
+  /// مشاركة نص الدعوة: سطر قصير والكود لوحده في سطر.
+  Future<void> _shareLobbyCode() async {
+    final code = _c.roomCode;
+    if (code == null) return;
+    Sfx.instance.click();
+    try {
+      await Clipboard.setData(ClipboardData(text: shareTextFor(code)));
+      _c.toastHandler?.call('اتنسخ نص الدعوة 📋 ابعته للعيلة في أي حتة');
+    } catch (_) {
+      _c.toastHandler?.call('الكود هو: $code — اكتبه وابعته بنفسك 📋');
+    }
   }
 
   @override
@@ -76,7 +104,33 @@ class _LobbyScreenState extends State<LobbyScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
+              // نفس معاملة شاشة الإنشاء: النسخ = حروف الكود بس،
+              // والمشاركة = نص الدعوة والكود لوحده في سطر.
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _copyLobbyCode,
+                      child: const Text(
+                        '📋 انسخ الكود',
+                        style: TextStyle(fontSize: 13.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _shareLobbyCode,
+                      child: const Text(
+                        '📤 شارك الكود',
+                        style: TextStyle(fontSize: 13.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
               Text(
                 '${players.length} لاعبين معانا في القعدة',
                 textAlign: TextAlign.center,

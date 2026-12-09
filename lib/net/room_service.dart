@@ -16,6 +16,26 @@ class RoomService {
 
   bool get isConnected => _channel != null;
 
+  // بارامترات آخر انضمام ناجح — بتتخزن عشان لو القناة ماتت بعد
+  // ما الاشتراك نجح (النت وقع ورجع مثلًا) نقدر نفكّك وننضم من
+  // جديد بنفس البارامترات من غير ما اللاعب يخرج ويدخل بنفسه.
+  String? _joinCode;
+  PlayerInfo? _joinMe;
+  void Function(List<PlayerInfo> roster)? _cbRoster;
+  void Function(Map<String, dynamic> payload)? _cbState;
+  void Function(Map<String, dynamic> payload)? _cbMeta;
+  void Function(Map<String, dynamic> payload)? _cbAnswer;
+  void Function(Map<String, dynamic> payload)? _cbSyncRequest;
+  void Function()? _cbJoin;
+  void Function()? _cbSubscribed;
+
+  /// القناة ماتت بعد نجاح الاشتراك وبنحاول نرجّعها دلوقتي.
+  bool _rejoining = false;
+
+  /// القطع المقصود (killConnection): حالة «مغلقة» واصلة من
+  /// فك الاشتراك بتاعنا نفسه ما ترجّعش القناة من الموت.
+  bool _closedIntentionally = false;
+
   /// الانضمام لقناة الغرفة وتتبّع الحضور. لو أول محاولة فشلت
   /// بنستنى ثانية وربع وبنعيد باتصال Realtime جديد خالص (تفكيك
   /// القنوات وقطع الاتصال القديم) — نفس منطق نسخة الويب، عشان
@@ -29,7 +49,19 @@ class RoomService {
     required void Function(Map<String, dynamic> payload) onMeta,
     required void Function(Map<String, dynamic> payload) onAnswer,
     void Function()? onJoin,
+    void Function(Map<String, dynamic> payload)? onSyncRequest,
+    void Function()? onSubscribed,
   }) async {
+    _closedIntentionally = false;
+    _joinCode = code;
+    _joinMe = me;
+    _cbRoster = onRoster;
+    _cbState = onState;
+    _cbMeta = onMeta;
+    _cbAnswer = onAnswer;
+    _cbSyncRequest = onSyncRequest;
+    _cbJoin = onJoin;
+    _cbSubscribed = onSubscribed;
     try {
       await _joinOnce(
         code: code,
@@ -39,6 +71,8 @@ class RoomService {
         onMeta: onMeta,
         onAnswer: onAnswer,
         onJoin: onJoin,
+        onSyncRequest: onSyncRequest,
+        onSubscribed: onSubscribed,
       );
     } catch (_) {
       await Future<void>.delayed(const Duration(milliseconds: 1250));
@@ -51,7 +85,62 @@ class RoomService {
         onMeta: onMeta,
         onAnswer: onAnswer,
         onJoin: onJoin,
+        onSyncRequest: onSyncRequest,
+        onSubscribed: onSubscribed,
       );
+    }
+  }
+
+  /// القناة ماتت بعد ما الاشتراك كان ناجح (closed / channelError
+  /// / timedOut في نص اللعبة): بنفكّك الاتصال بالكامل وبننضم من
+  /// جديد بنفس البارامترات — نفس نمط إعادة محاولة الدخول — وبعد
+  /// نجاح الاشتراك الجديد onSubscribed بيتنادى، فالمتحكم بيبعت
+  /// sync-request والمضيف يرد عليه بآخر حالة كاملة. محاولتين
+  /// بس في كل موتة عشان ما نلفش للأبد على شبكة ميتة.
+  Future<void> _onChannelDeath() async {
+    if (_closedIntentionally || _rejoining) return;
+    final code = _joinCode;
+    final me = _joinMe;
+    final onRoster = _cbRoster;
+    final onState = _cbState;
+    final onMeta = _cbMeta;
+    final onAnswer = _cbAnswer;
+    if (code == null ||
+        me == null ||
+        onRoster == null ||
+        onState == null ||
+        onMeta == null ||
+        onAnswer == null) {
+      return;
+    }
+    _rejoining = true;
+    try {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        if (_closedIntentionally) return;
+        if (attempt > 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 2500));
+          if (_closedIntentionally) return;
+        }
+        try {
+          await _resetConnection();
+          await _joinOnce(
+            code: code,
+            me: me,
+            onRoster: onRoster,
+            onState: onState,
+            onMeta: onMeta,
+            onAnswer: onAnswer,
+            onJoin: _cbJoin,
+            onSyncRequest: _cbSyncRequest,
+            onSubscribed: _cbSubscribed,
+          );
+          return; // رجعنا — onSubscribed اتنادى جوه _joinOnce
+        } catch (_) {
+          // المحاولة دي فشلت — اللي بعدها بعد مهلة، أو خلاص
+        }
+      }
+    } finally {
+      _rejoining = false;
     }
   }
 
@@ -81,6 +170,8 @@ class RoomService {
     required void Function(Map<String, dynamic> payload) onMeta,
     required void Function(Map<String, dynamic> payload) onAnswer,
     void Function()? onJoin,
+    void Function(Map<String, dynamic> payload)? onSyncRequest,
+    void Function()? onSubscribed,
   }) async {
     final client = Supabase.instance.client;
     final channel = client.channel(
@@ -104,6 +195,12 @@ class RoomService {
       event: 'answer',
       callback: (payload) => onAnswer(payload),
     );
+    if (onSyncRequest != null) {
+      channel.onBroadcast(
+        event: 'sync-request',
+        callback: (payload) => onSyncRequest(payload),
+      );
+    }
 
     final completer = Completer<void>();
     channel.subscribe((status, error) async {
@@ -112,11 +209,18 @@ class RoomService {
           await channel.track(me.toPresence());
         } catch (_) {}
         if (!completer.isCompleted) completer.complete();
+        // كل اشتراك ناجح — الأول أو بعد رجوع قناة ماتت — بيبلّغ
+        // المتحكم عشان يطلب مزامنة الحالة من المضيف.
+        onSubscribed?.call();
       } else if (status == RealtimeSubscribeStatus.channelError ||
           status == RealtimeSubscribeStatus.timedOut ||
           status == RealtimeSubscribeStatus.closed) {
         if (!completer.isCompleted) {
           completer.completeError(StateError('net'));
+        } else {
+          // الاشتراك كان ناجح والقناة ماتت في النص: بنرجّعها
+          // من جديد بدل ما اللاعب يفضل معلّق على حالة قديمة.
+          unawaited(_onChannelDeath());
         }
       }
     });
@@ -168,12 +272,27 @@ class RoomService {
     channel.sendBroadcastMessage(event: event, payload: payload);
   }
 
+  /// تحديث حضور اللاعب الحالي في نفس القناة (بيانات جديدة
+  /// بنفس المعرّف) — بيستخدم لما «مضيف» اكتشف إن الغرفة
+  /// مفتوحة أصلًا بمضيف تاني فنزّل نفسه لاعب (حارس تصادم
+  /// كود العيلة الثابت).
+  Future<void> retrack(PlayerInfo me) async {
+    final channel = _channel;
+    if (channel == null) return;
+    try {
+      await channel.track(me.toPresence());
+    } catch (_) {}
+  }
+
   /// قطع الاتصال بالكامل (نفس killConnection في نسخة الويب):
   /// إلغاء اشتراك القناة الحالية، شيل كل القنوات، وقطع اتصال
   /// الـRealtime نفسه. بيستخدم بعد أي محاولة دخول فاشلة وعند
   /// الخروج من الغرفة — عشان ما يفضلش حضور «شبح» حي ورانا.
   /// آمن حتى لو Supabase مش مهيّأ أصلًا.
   Future<void> killConnection() async {
+    // القطع مقصود: أي حالة «مغلقة» توصل من فك الاشتراك ده ما
+    // ترجّعش القناة (حارس موت القناة بيشوف العلم ده الأول).
+    _closedIntentionally = true;
     final channel = _channel;
     _channel = null;
     if (channel != null) {
